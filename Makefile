@@ -1,15 +1,27 @@
-APP := build/Leafmark.app
+BUILD_DIR ?= build
+ARCH ?= $(shell uname -m)
+APP := $(BUILD_DIR)/Leafmark.app
 CONTENTS := $(APP)/Contents
-SWIFTC := xcrun swiftc -swift-version 5 -module-cache-path build/module-cache -target $(shell uname -m)-apple-macos14.0
+BINARY := $(BUILD_DIR)/bin/$(ARCH)/Leafmark
+SWIFTC := xcrun swiftc -swift-version 5 -module-cache-path "$(BUILD_DIR)/module-cache" -target $(ARCH)-apple-macos14.0
 SOURCES := $(wildcard Sources/*.swift)
 ASSETS := $(wildcard Resources/* Resources/Vendor/*)
 
-.PHONY: all run test
-all: $(CONTENTS)/_CodeSignature/CodeResources
+ifdef SPARKLE_DIR
+UPDATE_FLAGS := -D LEAFMARK_UPDATES -F "$(SPARKLE_DIR)" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
+endif
 
-$(CONTENTS)/_CodeSignature/CodeResources: $(SOURCES) $(ASSETS) Info.plist Makefile
-	mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources" build/module-cache
-	$(SWIFTC) -O $(SOURCES) -o "$(CONTENTS)/MacOS/Leafmark"
+.PHONY: all binary run test
+all: $(CONTENTS)/_CodeSignature/CodeResources
+binary: $(BINARY)
+
+$(BINARY): $(SOURCES) Makefile
+	mkdir -p "$(@D)" "$(BUILD_DIR)/module-cache"
+	$(SWIFTC) -O $(UPDATE_FLAGS) $(SOURCES) -o "$@"
+
+$(CONTENTS)/_CodeSignature/CodeResources: $(BINARY) $(ASSETS) Info.plist Makefile
+	mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources"
+	cp "$(BINARY)" "$(CONTENTS)/MacOS/Leafmark"
 	cp Info.plist "$(CONTENTS)/Info.plist"
 	cp -R Resources/ "$(CONTENTS)/Resources/"
 	codesign --force --sign - "$(APP)"
@@ -18,11 +30,11 @@ $(CONTENTS)/_CodeSignature/CodeResources: $(SOURCES) $(ASSETS) Info.plist Makefi
 run: all
 	open "$(APP)"
 
-test: build/check-documents
-	./build/check-documents
+test: $(BUILD_DIR)/check-documents
+	"$(BUILD_DIR)/check-documents"
 	node Tests/render.cjs
 	plutil -lint Info.plist
 
-build/check-documents: Sources/Document.swift Sources/FileMonitor.swift Tests/main.swift Makefile
-	mkdir -p build/module-cache
+$(BUILD_DIR)/check-documents: Sources/Document.swift Sources/FileMonitor.swift Tests/main.swift Makefile
+	mkdir -p "$(BUILD_DIR)/module-cache"
 	$(SWIFTC) Sources/Document.swift Sources/FileMonitor.swift Tests/main.swift -o "$@"

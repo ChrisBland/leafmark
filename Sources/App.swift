@@ -1,5 +1,8 @@
 import AppKit
 import UniformTypeIdentifiers
+#if LEAFMARK_UPDATES
+import Sparkle
+#endif
 
 final class WelcomeView: NSView {
     weak var app: ReaderApp?
@@ -22,11 +25,17 @@ final class ReaderApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     static let extensions = ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"]
     private var readers: [URL: ReaderWindow] = [:]
     private var welcome: NSWindow?
+    #if LEAFMARK_UPDATES
+    private let updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+    #endif
     private var activeReader: ReaderWindow? { NSApp.keyWindow?.windowController as? ReaderWindow }
     private var guideURL: URL { Bundle.main.url(forResource: "Guide", withExtension: "md")! }
 
     func applicationWillFinishLaunching(_ notification: Notification) { buildMenu() }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if LEAFMARK_UPDATES
+        updates.startUpdater()
+        #endif
         if readers.isEmpty { showWelcome() }
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -84,6 +93,14 @@ final class ReaderApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func showMode(_ sender: NSMenuItem) {
         if let mode = Mode(rawValue: sender.tag) { activeReader?.select(mode) }
     }
+
+    #if LEAFMARK_UPDATES
+    @objc private func toggleUpdates() {
+        let enabled = !updates.updater.automaticallyChecksForUpdates
+        updates.updater.automaticallyChecksForUpdates = enabled
+        updates.updater.automaticallyDownloadsUpdates = enabled
+    }
+    #endif
 
     @objc private func makeDefault() {
         let markdown = UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)
@@ -154,6 +171,11 @@ final class ReaderApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let app = menu("Leafmark")
         app.addItem(withTitle: "About Leafmark", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        #if LEAFMARK_UPDATES
+        app.addItem(withTitle: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "").target = updates
+        app.addItem(withTitle: "Automatically Update Leafmark", action: #selector(toggleUpdates), keyEquivalent: "").target = self
+        app.addItem(.separator())
+        #endif
         app.addItem(withTitle: "Make Default Markdown Reader…", action: #selector(makeDefault), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Leafmark", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -192,6 +214,12 @@ final class ReaderApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        #if LEAFMARK_UPDATES
+        if menuItem.action == #selector(toggleUpdates) {
+            menuItem.state = updates.updater.automaticallyChecksForUpdates ? .on : .off
+            return true
+        }
+        #endif
         switch menuItem.action {
         case #selector(reloadFile), #selector(compareFile), #selector(showMode(_:)),
              #selector(findText), #selector(nextMatch), #selector(previousMatch): return activeReader != nil

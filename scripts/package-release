@@ -1,0 +1,87 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tag=${1:-}
+if [[ ! "$tag" =~ ^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$ ]]; then
+    echo "Expected a stable version tag such as v1.1.0 (Apple bundle version limits apply)." >&2
+    exit 2
+fi
+: "${LEAFMARK_UPDATE_KEY:?Run scripts/setup-updates to configure the GitHub release signing secret.}"
+# The signing tools read the key through stdin. Build tools do not inherit it.
+export -n LEAFMARK_UPDATE_KEY
+version=${tag#v}
+repo_url=https://github.com/ChrisBland/leafmark
+sdk=$(scripts/fetch-sparkle)
+mkdir -p build
+scratch=$(mktemp -d "$PWD/build/package.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+sign() { printf '%s' "$LEAFMARK_UPDATE_KEY" | "$sdk/bin/sign_update" --ed-key-file - "$@"; }
+if [[ -n "${2:-}" ]]; then
+    # Reject an unintended key change or a release that would move latest backwards.
+    sign --verify "$2"
+    python3 - "$2" "$version" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+versions = ET.parse(sys.argv[1]).findall(".//{http://www.andymatuschak.org/xml-namespaces/sparkle}version")
+def parts(value):
+    return tuple(int(n) for n in value.split("."))
+if not versions or max(parts(node.text) for node in versions) >= parts(sys.argv[2]):
+    sys.exit("Choose a version newer than the last published release.")
+PY
+fi
+
+make BUILD_DIR="$scratch/build" ARCH=arm64 SPARKLE_DIR="$sdk" all
+make BUILD_DIR="$scratch/build" ARCH=x86_64 SPARKLE_DIR="$sdk" binary
+mkdir "$scratch/volume" "$scratch/output"
+app="$scratch/volume/Leafmark.app"
+mv "$scratch/build/Leafmark.app" "$app"
+binary="$app/Contents/MacOS/Leafmark"
+lipo -create "$scratch/build/bin/"{arm64,x86_64}/Leafmark -output "$binary"
+lipo "$binary" -verify_arch arm64 x86_64
+mkdir "$app/Contents/Frameworks"
+ditto "$sdk/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+lipo "$app/Contents/Frameworks/Sparkle.framework/Sparkle" -verify_arch arm64 x86_64
+cp "$sdk/LICENSE" "$app/Contents/Resources/Sparkle.LICENSE"
+
+public_key=$(printf '%s' "$LEAFMARK_UPDATE_KEY" | xcrun swift -module-cache-path "$scratch/build/module-cache" -e '
+import CryptoKit
+import Foundation
+let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+guard let seed = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)), seed.count == 32 else { exit(1) }
+print(try Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation.base64EncodedString())
+')
+plist="$app/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$version" "$plist"
+plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+plutil -insert SUFeedURL -string "$repo_url/releases/latest/download/appcast.xml" "$plist"
+plutil -insert SUPublicEDKey -string "$public_key" "$plist"
+for setting in SUEnableAutomaticChecks SUAutomaticallyUpdate SUVerifyUpdateBeforeExtraction SURequireSignedFeed; do
+    plutil -insert "$setting" -bool YES "$plist"
+done
+chmod -R a+rX "$app"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+
+ln -s /Applications "$scratch/volume/Applications"
+out="$scratch/output"
+hdiutil create -quiet -volname Leafmark -srcfolder "$scratch/volume" -fs HFS+ -format UDZO "$out/Leafmark.dmg"
+hdiutil verify -quiet "$out/Leafmark.dmg"
+printf '%s' "$LEAFMARK_UPDATE_KEY" | "$sdk/bin/generate_appcast" --ed-key-file - --maximum-deltas 0 \
+    --link "$repo_url" --download-url-prefix "$repo_url/releases/download/$tag/" "$out"
+sign --verify "$out/appcast.xml"
+sig=$(python3 - "$out/appcast.xml" "$out/Leafmark.dmg" "$version" "$repo_url/releases/download/$tag/Leafmark.dmg" <<'PY'
+import os, sys
+import xml.etree.ElementTree as ET
+feed, dmg, version, url = sys.argv[1:]
+ns = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+item = ET.parse(feed).find("./channel/item")
+enclosure = item.find("enclosure")
+if (item.findtext(ns + "version") != version or enclosure.get("url") != url
+        or int(enclosure.get("length")) != os.path.getsize(dmg)):
+    sys.exit("Update feed does not match the installer.")
+print(enclosure.attrib[ns + "edSignature"])
+PY
+)
+sign --verify "$out/Leafmark.dmg" "$sig"
+mkdir -p "build/releases/$tag"
+mv "$out/Leafmark.dmg" "$out/appcast.xml" "build/releases/$tag/"

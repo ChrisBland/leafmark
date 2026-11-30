@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+repo=ChrisBland/leafmark
+name=LEAFMARK_UPDATE_KEY
+account=local.leafmark.reader
+existing=$(gh secret list --repo "$repo" --json name --jq '.[].name')
+if grep -Fxq "$name" <<< "$existing"; then
+    echo "$name is already configured for $repo."
+    exit 0
+fi
+tools=$(scripts/fetch-sparkle)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+"$tools/bin/generate_keys" --account "$account"
+"$tools/bin/generate_keys" --account "$account" -x "$scratch/key"
+gh secret set "$name" --repo "$repo" < "$scratch/key"
+echo "Signing is configured. Keep a secure backup of the Leafmark key from your login Keychain."

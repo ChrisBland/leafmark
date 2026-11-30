@@ -1,0 +1,76 @@
+name: Build and release Leafmark
+
+"on":
+  pull_request:
+  push:
+    branches: [master]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: make -j2 all test
+      - name: Build and verify a test installer
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: LEAFMARK_UPDATE_KEY="$(openssl rand -base64 32)" scripts/package-release v1.0.0
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: macos-15
+    permissions:
+      contents: write
+    concurrency:
+      group: leafmark-publish
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Find the currently published update
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          releases=$(gh release list --limit 100 --json tagName,isLatest,isDraft)
+          latest=$(jq -r '.[] | select(.isLatest) | .tagName' <<< "$releases")
+          draft=$(jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tagName == $tag) | .isDraft' <<< "$releases")
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+          if [[ "$latest" == "$GITHUB_REF_NAME" ]]; then
+            gh release download "$latest" -p appcast.xml -p Leafmark.dmg -D "$RUNNER_TEMP/published"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$latest" ]]; then
+            gh release download "$latest" -p appcast.xml -D "$RUNNER_TEMP/previous"
+            echo "previous=$RUNNER_TEMP/previous/appcast.xml" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build universal installer and sign update
+        if: steps.releases.outputs.published != 'true'
+        env:
+          LEAFMARK_UPDATE_KEY: ${{ secrets.LEAFMARK_UPDATE_KEY }}
+          PREVIOUS_FEED: ${{ steps.releases.outputs.previous }}
+        run: scripts/package-release "$GITHUB_REF_NAME" "$PREVIOUS_FEED"
+      - name: Publish installer and update feed together
+        if: steps.releases.outputs.published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXISTING_DRAFT: ${{ steps.releases.outputs.draft }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          dir="build/releases/$tag"
+          notes='Open Leafmark.dmg and drag Leafmark into Applications. Requires macOS 14 or later on Intel or Apple silicon. Leafmark verifies and installs future updates through Sparkle. This build uses ad-hoc signing and has no Apple notarization. [Apple’s first-launch guidance](https://support.apple.com/en-us/102445)'
+          if [[ "$EXISTING_DRAFT" == true ]]; then
+            gh release upload "$tag" "$dir/Leafmark.dmg" "$dir/appcast.xml" --clobber
+            gh release edit "$tag" --draft=false --latest --title "Leafmark ${tag#v}" --notes "$notes"
+          else
+            gh release create "$tag" "$dir/Leafmark.dmg" "$dir/appcast.xml" --verify-tag --latest \
+              --title "Leafmark ${tag#v}" --generate-notes --notes "$notes"
+          fi
+          gh release download "$tag" -p appcast.xml -p Leafmark.dmg -D "$RUNNER_TEMP/published"
+          cmp "$dir/Leafmark.dmg" "$RUNNER_TEMP/published/Leafmark.dmg"
+          cmp "$dir/appcast.xml" "$RUNNER_TEMP/published/appcast.xml"

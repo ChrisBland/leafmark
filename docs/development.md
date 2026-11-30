@@ -16,6 +16,16 @@ The test target also requires Node.js on your path. The Swift checks cover docum
 
 To check the interface after a change, quit any running build, run `make`, and open the sample with `open -a "$PWD/build/Leafmark.app" docs/field-notes.md`. Switch between Preview and Raw to compare output and source. To check Diff without changing a tracked file, save an edited copy elsewhere, open that copy in Leafmark, and use **Compare with File…** to choose the original sample as its baseline.
 
+## Publish a release
+
+Run `./scripts/setup-updates` once on a trusted Mac with the GitHub CLI signed into a repository administrator account. It creates a Sparkle signing key in the login Keychain and configures the `LEAFMARK_UPDATE_KEY` Actions secret. Keep a secure backup of that key. Installed copies trust its public half for future updates.
+
+After the build on `master` passes, tag the commit with a stable version higher than the current release and push the tag. For example, to release 1.2.0, run `git tag v1.2.0` followed by `git push origin v1.2.0`.
+
+The [release workflow](../.github/workflows/release.yml) tests the app and builds a universal disk image on macOS. It verifies the app bundle, the update feed signature, and the signature and size of the disk image before publishing both assets in a GitHub Release. It checks the next release against the previous feed to catch accidental signing key changes or version downgrades. Users who installed from the disk image get updates from the latest release.
+
+Pull requests and pushes to `master` exercise packaging with a temporary test key. Local `make` builds omit the updater and can still build offline.
+
 ## Where to make changes
 
 | Area | Files |

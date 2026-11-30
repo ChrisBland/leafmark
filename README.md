@@ -4,7 +4,15 @@ Leafmark is a native, read-only Markdown reader for macOS 14 or later. Open a fi
 
 ![Leafmark Preview showing field recording notes, a Mermaid diagram from recorder to archive, and a pre-recording checklist](docs/screenshots/preview.jpg)
 
-## Build and open your first file
+## Install on macOS
+
+[Download Leafmark.dmg](https://github.com/ChrisBland/leafmark/releases/latest/download/Leafmark.dmg) for Apple silicon or Intel. Open the disk image, drag **Leafmark** into **Applications**, and launch it from there. If you built an earlier copy from source, install the release once to start receiving updates.
+
+Leafmark checks for signed updates automatically. Choose **Leafmark → Check for Updates…** to check now, or toggle **Automatically Update Leafmark** in the same menu.
+
+Releases use ad-hoc code signing and have no Apple notarization. macOS may block the first launch. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+
+## Build and open the sample
 
 On a Mac with Xcode Command Line Tools installed, run these commands in Terminal. To install the tools first, run `xcode-select --install`.
 
@@ -19,7 +27,7 @@ open -a "$PWD/build/Leafmark.app" docs/field-notes.md
 
 ## Make Leafmark your default
 
-Move `build/Leafmark.app` to Applications and launch that copy. Choose **Leafmark → Make Default Markdown Reader…** and confirm any prompt from macOS.
+Launch Leafmark from Applications, choose **Leafmark → Make Default Markdown Reader…**, and confirm the macOS prompt.
 
 ## What you can read
 
